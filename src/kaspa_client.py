@@ -477,7 +477,7 @@ class KasVaultOrchestrator:
             }
 
         per_lane_sompi = int(per_lane_kas * SOMPI_PER_KAS)
-        fee_sompi = 50_000
+        fee_sompi = 500_000
         needed = per_lane_sompi * len(self.lanes) + fee_sompi
 
         total_in = sum(int(e["utxoEntry"]["amount"]) for e in entries)
@@ -487,18 +487,17 @@ class KasVaultOrchestrator:
                 "error": f"Insufficient funding balance: have {total_in / SOMPI_PER_KAS:.2f} KAS, need {needed / SOMPI_PER_KAS:.2f} KAS.",
             }
 
+        funding_spk = kaspa.pay_to_address_script(kaspa.Address(funding_addr))
         inputs: list[kaspa.TransactionInput] = []
         for e in entries:
             outp = e["outpoint"]
             ue = e["utxoEntry"]
-            spk_dict = ue["scriptPublicKey"]
-            spk_obj = {"version": 0, "script": spk_dict} if isinstance(spk_dict, str) else spk_dict
             uref = kaspa.UtxoEntryReference.from_dict(
                 {
                     "address": funding_addr,
                     "outpoint": {"transactionId": outp["transactionId"], "index": int(outp["index"])},
                     "amount": int(ue["amount"]),
-                    "scriptPublicKey": spk_obj,
+                    "scriptPublicKey": {"version": int(funding_spk.version), "script": funding_spk.script},
                     "blockDaaScore": int(ue["blockDaaScore"]),
                     "isCoinbase": bool(ue.get("isCoinbase", False)),
                     "covenantId": None,
@@ -521,16 +520,11 @@ class KasVaultOrchestrator:
         ]
         change = total_in - (per_lane_sompi * len(self.lanes)) - fee_sompi
         if change >= 100_000_000:
-            outputs.append(
-                kaspa.TransactionOutput(
-                    change,
-                    kaspa.pay_to_address_script(kaspa.Address(funding_addr)),
-                )
-            )
+            outputs.append(kaspa.TransactionOutput(change, funding_spk))
 
         tx = kaspa.Transaction(0, inputs, outputs, 0, "00" * 20, 0, b"", 0)
-        signed = kaspa.sign_transaction(tx, [kaspa.PrivateKey(self.keys["funding"].private_key)], True)
         try:
+            signed = kaspa.sign_transaction(tx, [kaspa.PrivateKey(self.keys["funding"].private_key)], True)
             rpc_res = await self.rpc_client.submit_transaction({"transaction": signed, "allowOrphan": False})
             txid = rpc_res.get("transactionId", signed.id) if isinstance(rpc_res, dict) else signed.id
             self._record_event(

@@ -415,6 +415,7 @@ let liveTrackState = null;
 let editingCompany = null;
 let companySaveMsg = "";
 let companySaveErr = "";
+let spawnResultHtml = "";
 
 /* ---------- HELPERS ---------- */
 function esc(v) {
@@ -1386,7 +1387,7 @@ function renderSetupView() {
         <div class="card" style="background:var(--surface-3);">
           <h3 style="margin:0 0 8px;font-size:17px;">${esc(t("setup_s2"))}</h3>
           <button class="btn-primary" style="width:100%;" onclick="spawnBudgets()">${esc(t("setup_deploy_btn"))}</button>
-          <div id="spawnResult" style="margin-top:8px;font-size:14px;"></div>
+          <div id="spawnResult" style="margin-top:8px;font-size:14px;">${spawnResultHtml}</div>
         </div>
 
         <div class="card" style="background:var(--surface-3);">
@@ -1862,16 +1863,19 @@ async function resetLocalVm() {
   if (el) el.textContent = "VM reset.";
 }
 async function spawnBudgets() {
-  const el = document.getElementById("spawnResult");
-  if (el) el.textContent = "Broadcasting…";
-  const res = await (await fetch("/api/spawn-lanes", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ per_lane_kas: 15.0 }),
-  })).json();
-  if (el) {
-    el.innerHTML = res.ok
+  spawnResultHtml = "Broadcasting…";
+  renderAll();
+  try {
+    const resp = await fetch("/api/spawn-lanes", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ per_lane_kas: 15.0 }),
+    });
+    const res = await resp.json();
+    spawnResultHtml = res.ok
       ? `<span style="color:#86efac;">Deployed!</span> <a href="${esc(res.explorer_url)}" target="_blank" rel="noopener">${esc(t("net_explorer"))}</a>`
-      : `<span style="color:#fecaca;">${esc(res.error)}</span>`;
+      : `<span style="color:#fecaca;">${esc(res.error || res.detail || "Deploy failed")}</span>`;
+  } catch (err) {
+    spawnResultHtml = `<span style="color:#fecaca;">${esc(String(err))}</span>`;
   }
   await refreshStatusOnly();
   renderAll();
