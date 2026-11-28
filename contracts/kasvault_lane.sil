@@ -1,0 +1,61 @@
+pragma silverscript ^0.1.0;
+
+// KasVault AI — Parallel UTXO Agent Budget Lane Covenant (Kaspa L1 / Toccata)
+// Enforces 6 consensus invariants directly verified by Kaspa PoW miners:
+//   1. Strict agent signature verification (checkSig)
+//   2. Consensus DAA-score rate limit (this.ageDaa >= minDaaAge) -> Anti-Smurfing
+//   3. Strict tx shape (1 input, 2 outputs in normal spend) -> Anti-bypass
+//   4. Per-tx spending cap + KIP-9 dust floor (minSpend <= spend <= maxSpend)
+//   5. Mandatory covenant self-replication on change + KIP-9 floor + Anti Fee-Burn cap
+//   6. Atomic human cold-key clawback to pre-committed coldScriptPubKey
+contract KasVaultLane(
+    pubkey agentPk,
+    pubkey ownerPk,
+    byte[] coldScriptPubKey,
+    int maxSpend,     // sompi (e.g. 500_000_000 = 5 KAS)
+    int minSpend,     // sompi (e.g.  50_000_000 = 0.5 KAS, KIP-9 dust safety)
+    int minChange,    // sompi (e.g. 100_000_000 = 1.0 KAS, KIP-9 dust safety)
+    int maxFee,       // sompi (e.g.     500_000 = 0.005 KAS, anti fee-burn)
+    int minDaaAge     // DAA units (e.g. 600 DAA ~= 60s at 10 BPS)
+) {
+    // Normal autonomous spend: 1 covenant input -> 2 outputs (recipient + re-locked change)
+    entry spend(sig agentSig) {
+        require(checkSig(agentSig, agentPk));
+        require(this.ageDaa >= minDaaAge);
+        require(tx.inputs.length == 1);
+        require(tx.outputs.length == 2);
+
+        int inputVal  = tx.inputs[0].value;
+        int spendVal  = tx.outputs[0].value;
+        int changeVal = tx.outputs[1].value;
+
+        require(spendVal >= minSpend);
+        require(spendVal <= maxSpend);
+        require(tx.outputs[1].scriptPubKey == this.activeScriptPubKey);
+        require(changeVal >= minChange);
+        require(changeVal >= inputVal - spendVal - maxFee);
+    }
+
+    // Clean end-of-lane spend: avoids KIP-9 dust lock when remaining balance <= maxSpend + maxFee
+    entry spendFinal(sig agentSig) {
+        require(checkSig(agentSig, agentPk));
+        require(this.ageDaa >= minDaaAge);
+        require(tx.inputs.length == 1);
+        require(tx.outputs.length == 1);
+
+        int inputVal = tx.inputs[0].value;
+        int spendVal = tx.outputs[0].value;
+
+        require(inputVal <= maxSpend + maxFee);
+        require(spendVal >= minSpend);
+        require(spendVal <= maxSpend);
+        require(spendVal >= inputVal - maxFee);
+    }
+
+    // Emergency human cold-key clawback: sweeps 1 or N lanes atomically into cold wallet
+    entry clawback(sig ownerSig) {
+        require(checkSig(ownerSig, ownerPk));
+        require(tx.outputs.length == 1);
+        require(tx.outputs[0].scriptPubKey == coldScriptPubKey);
+    }
+}
